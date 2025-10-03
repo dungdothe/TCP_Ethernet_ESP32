@@ -79,6 +79,7 @@ IPAddress myDNS(8, 8, 8, 8);
 AsyncWebSocket wsConsole("/ws_console");
 #include <vector>
 
+bool WifiAPMode = false;
 bool serverStarted = false;
 bool socketConnected = false;
 // Lưu trữ các dòng console
@@ -111,6 +112,7 @@ void initPSRAM() {
     consolePrintln("PSRAM initialized successfully");
     consolePrintf("Total PSRAM: %u bytes\n", ESP.getPsramSize());
     consolePrintf("Free PSRAM: %u bytes\n", ESP.getFreePsram());
+    WARNING = false; // Xoa canh bao
   } else {
     consolePrintln("PSRAM initialization failed");
     WARNING = true;
@@ -262,18 +264,20 @@ void serialHandler() {
 #ifdef USE_TCP
     if (tcpRole == "client") {
       if (tcpClient.connected()) {
-      tcpClient.println(msgSerial); // Gửi tin nhắn đến server TCP
-      consolePrintln("Sent to TCP server: " + msgSerial);
-      MySerial1.println(msgSerial); // Gửi tin nhắn đến UART1
+        tcpClient.println(msgSerial); // Gửi tin nhắn đến server TCP
+        consolePrintln("Sent to TCP server: " + msgSerial);
+        MySerial1.println(msgSerial); // Gửi tin nhắn đến UART1
+        WARNING = false; // xoa canh bao
       } else {
-      consolePrintln("Not connected to any TCP server.");
-      WARNING = true; // Đánh dấu có lỗi
+        consolePrintln("Not connected to any TCP server.");
+        WARNING = true; // Đánh dấu có lỗi
       }
     } else if (tcpRole == "server") {
       if (tcpClient.connected()) {
         tcpClient.println(msgSerial); // Gửi tin nhắn đến client TCP
         consolePrintln("Sent to TCP client: " + msgSerial);
         MySerial1.println(msgSerial); // Gửi tin nhắn đến UART1
+        WARNING = false; // xoas canh bao
       } else {
         consolePrintln("No TCP client connected.");
         WARNING = true; // Đánh dấu có lỗi
@@ -285,7 +289,6 @@ void serialHandler() {
 void checkNewClient() {
   #ifdef USE_TCP
     if (!tcpClient.connected()) {
-      
         WiFiClient newClient = tcpServer->available();
         if (newClient) {
             consolePrintln("New client connected");
@@ -302,6 +305,7 @@ void checkServerConnection() {
     if (!wasConnectedToServer) {
       consolePrintln("Connected to server");
       wasConnectedToServer = true;
+      WARNING = false;
     }
   } else {
     if (wasConnectedToServer) {
@@ -466,7 +470,7 @@ void loadConfig() {
     file.close();
     return;
   }
-
+   WARNING = false; // Xoa canh bao
   // Load your configuration parameters here
   // Example: myParameter = doc["myParameter"].as<String>();
 
@@ -479,6 +483,12 @@ uint16_t GetServerPort(){
   #else
   return 80; // Default port for HTTP server
   #endif// USE_ETHERNET
+}
+
+void offWifi (){
+  WiFi.mode (WIFI_OFF);
+  WifiAPMode = false;
+  Serial.println("Wifi turn Off");
 }
 
 void setup() {
@@ -557,6 +567,7 @@ void setup() {
 
   #ifdef USE_WIFI_AP
   WiFi_AP_setup();
+  WifiAPMode = true;
 
   #endif//USE_WIFI_AP  
   #ifdef USE_INFO
@@ -588,7 +599,7 @@ void setup() {
     #ifdef USE_INFO
       updateInfoSocket(tcpRole, tcpConfigPort, GetServerPort(), myIP, myGW, mySN, myDNS, ClientBaudrate);
     #endif//USE_INFO
-      if (tcpRole == "server") {
+    if (tcpRole == "server") {
       if (!serverStarted) {
           consolePrintln("Starting TCP server on port " + String(tcpConfigPort));          
           tcpServer->begin();
@@ -598,7 +609,8 @@ void setup() {
           pixels.show();
           #endif // USE_LEDPIXEL
       }
-    } else if (tcpRole == "client") {
+    } 
+    else if (tcpRole == "client") {
       consolePrintln("Cau hinh moi: " + tcpConfigServerIP + ":" + String(tcpConfigPort));
       if (tcpClient.connect(tcpConfigServerIP.c_str(), tcpConfigPort)) {
           consolePrintln("Connected to server at " + tcpConfigServerIP + ":" + String(tcpConfigPort));
@@ -612,19 +624,19 @@ void setup() {
     request->send_P(200, "text/html", index_console);
   });
 // Gửi API reset sau 5s
-      server.on("/api/reset", HTTP_GET, [](AsyncWebServerRequest *req){
-        req->send(200, "text/plain", "ESP will reset in 5 seconds");
-        // Đặt hẹn giờ reset sau 5s
-        static bool resetScheduled = false;
-        if (!resetScheduled) {
-          resetScheduled = true;
-          // Dùng task để delay không block
-          xTaskCreate([](void*){
-        vTaskDelay(5000 / portTICK_PERIOD_MS);
-        ESP.restart();
-          }, "ResetTask", 2048, nullptr, 1, nullptr);
-        }
-      });
+  server.on("/api/reset", HTTP_GET, [](AsyncWebServerRequest *req){
+    req->send(200, "text/plain", "ESP will reset in 5 seconds");
+    // Đặt hẹn giờ reset sau 5s
+    static bool resetScheduled = false;
+    if (!resetScheduled) {
+      resetScheduled = true;
+      // Dùng task để delay không block
+      xTaskCreate([](void*){
+    vTaskDelay(5000 / portTICK_PERIOD_MS);
+    ESP.restart();
+      }, "ResetTask", 2048, nullptr, 1, nullptr);
+    }
+  });
   server.on("/loadTCPconfig", HTTP_GET, [](AsyncWebServerRequest *request){
     StaticJsonDocument<256> doc;
     doc["enabled"] = TCPenabled;
@@ -738,6 +750,7 @@ if(TCPenabled) {
   }//setup
 
 uint8_t wheelval = 0;
+uint16_t timerWifi = 0;
 void loop() {
     // Blink green LED (pixel 0) without delay using millis() nếu không lỗi
     static unsigned long lastBlinkTime = 0;
@@ -747,12 +760,17 @@ void loop() {
       if (millis() - lastBlinkTime >= blinkInterval) {
       lastBlinkTime = millis();
       // Serial.println("Ram :" + String(ESP.getFreeHeap()/1024) + " KB");
-
+      timerWifi++; 
+      if (timerWifi == (5 * 60) * 5) { offWifi(); } // tat wifi sau 5 phut
       ledOn = !ledOn;
       if (ledOn) {
         #ifdef USE_LEDPIXEL
         if (!WARNING & !ERROR) {
-          pixels.setPixelColor(0, pixels.Color(0, 150, 0)); // LED xanh lá
+          if (WifiAPMode) {
+            pixels.setPixelColor(0, pixels.Color(0, 150, 150)); // LED xanh
+          } else {
+            pixels.setPixelColor(0, pixels.Color(0, 150, 0)); // LED xanh lá
+          }
         } else if (WARNING) {
           pixels.setPixelColor(0, pixels.Color(255, 200, 0)); // LED cam nếu có lỗi
         } else if (ERROR) { WARNING = false;
@@ -772,7 +790,7 @@ void loop() {
       }
 
 
-    delay(200); 
+    // delay(200); 
   #ifdef USE_TCP
   if(TCPenabled){
     if (tcpRole == "server") { 
@@ -788,7 +806,7 @@ void loop() {
 
     if (MySerial1.available()) {
       int c = MySerial1.read();
-      MySerial1.write(c); // Gửi sang UART1
+      // MySerial1.write(c); // Gửi sang UART1
       Serial.write(c); // Gửi sang Serial
       if (tcpRole == "server" && tcpClient.connected()) {
         tcpClient.write(c); // Gửi sang client TCP nếu có kết nối
@@ -800,7 +818,7 @@ void loop() {
     if(tcpClient.available()) {
       int c = tcpClient.read();
       Serial.write(c); // Gửi sang Serial
-      MySerial1.write(c); // Gửi sang UART1
+      // MySerial1.write(c); // Gửi sang UART1
       if (socketConnected) {
         // wsConsole.textAll(String((char)c)); // Gửi dữ liệu đến WebSocket console
         consolePrintln(">> TCP: " + String((char)c));
