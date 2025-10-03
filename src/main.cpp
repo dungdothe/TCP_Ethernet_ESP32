@@ -197,7 +197,7 @@ void onWsConsoleEvent(AsyncWebSocket *server, AsyncWebSocketClient *client, AwsE
 
 String msgSerial;
 String currentRole;
-int ClientBaudrate = 9600;
+int ClientBaudrate = 2400;
 
 void Network_event(WiFiEvent_t event)
 {
@@ -499,9 +499,6 @@ void setup() {
   #endif// USE_LEDPIXEL
 
   Serial.begin(115200);
-  #ifdef USE_TCP
-  MySerial1.begin(ClientBaudrate, SERIAL_8N1, 2, 7);
-  #endif// UART1
   WiFi.onEvent(Network_event);
 
   if (!LittleFS.begin()) {
@@ -529,6 +526,11 @@ void setup() {
 #ifdef USE_TCP
   loadTCPConfig();
 #endif//USE_TCP 
+
+  #ifdef USE_TCP
+  consolePrintln("Baurate: " + String(ClientBaudrate));
+  MySerial1.begin(ClientBaudrate, SERIAL_8N1, 2, 7);
+  #endif// UART1
   tcpServer = new WiFiServer(tcpConfigPort);
 
   #ifdef USE_LEDPIXEL
